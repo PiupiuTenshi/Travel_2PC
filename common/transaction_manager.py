@@ -264,4 +264,267 @@ class TransactionManager:
                 "status": "PENDING",
                 "created": True,
             }
+    
+    def prepare_transaction(self, transaction_id: str):
+        """
+        Persist the PREPARED state for a local transaction.
+
+        A successful PREPARE means the participant is
+        ready to follow the Coordinator's final decision.
+        """
+        if not transaction_id or not transaction_id.strip():
+            raise ValueError("transaction_id cannot be empty")
+
+        with self.get_connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+
+            transaction = conn.execute(
+                """
+                SELECT status
+                FROM transactions
+                WHERE transaction_id = ?
+                """,
+                (transaction_id,),
+            ).fetchone()
+
+            if transaction is None:
+                raise ValueError("Transaction does not exist")
+
+            current_status = transaction["status"]
+
+            # Repeated PREPARE is safe.
+            if current_status == "PREPARED":
+                return {
+                    "transaction_id": transaction_id,
+                    "status": "PREPARED",
+                    "vote": "YES",
+                    "already_prepared": True,
+                }
+
+            # Finalized transactions cannot be prepared again.
+            if current_status in ("COMMITTED", "ABORTED"):
+                raise ValueError(
+                    f"Cannot PREPARE a {current_status} transaction"
+                )
+
+            if current_status != "ACTIVE":
+                raise ValueError(
+                    f"Invalid transaction state: {current_status}"
+                )
+
+            # Require at least one pending reservation.
+            reservation_count = conn.execute(
+                """
+                SELECT COUNT(*)
+                FROM reservations
+                WHERE transaction_id = ?
+                  AND status = 'PENDING'
+                """,
+                (transaction_id,),
+            ).fetchone()[0]
+
+            if reservation_count == 0:
+                raise ValueError(
+                    "Cannot PREPARE without a PENDING reservation"
+                )
+
+            # Persist PREPARED before returning YES.
+            conn.execute(
+                """
+                UPDATE transactions
+                SET status = 'PREPARED',
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE transaction_id = ?
+                """,
+                (transaction_id,),
+            )
+
+            conn.commit()
+
+            return {
+                "transaction_id": transaction_id,
+                "status": "PREPARED",
+                "vote": "YES",
+                "already_prepared": False,
+            }
+    
+    def commit_transaction(self, transaction_id: str):
+        """
+        Commit a prepared local transaction.
+
+        Transaction status and reservation status
+        are updated atomically in SQLite.
+        """
+        if not transaction_id or not transaction_id.strip():
+            raise ValueError("transaction_id cannot be empty")
+
+        with self.get_connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+
+            transaction = conn.execute(
+                """
+                SELECT status
+                FROM transactions
+                WHERE transaction_id = ?
+                """,
+                (transaction_id,),
+            ).fetchone()
+
+            if transaction is None:
+                raise ValueError("Transaction does not exist")
+
+            current_status = transaction["status"]
+
+            # Repeated COMMIT requests are safe.
+            if current_status == "COMMITTED":
+                return {
+                    "transaction_id": transaction_id,
+                    "status": "COMMITTED",
+                    "already_committed": True,
+                }
+
+            # Only PREPARED transactions can be committed.
+            if current_status != "PREPARED":
+                raise ValueError(
+                    f"Cannot COMMIT a {current_status} transaction"
+                )
+
+            # Confirm all pending reservations.
+            cursor = conn.execute(
+                """
+                UPDATE reservations
+                SET status = 'CONFIRMED'
+                WHERE transaction_id = ?
+                  AND status = 'PENDING'
+                """,
+                (transaction_id,),
+            )
+
+            confirmed_count = cursor.rowcount
+
+            if confirmed_count == 0:
+                raise ValueError(
+                    "No PENDING reservations to confirm"
+                )
+
+            # Update transaction status.
+            conn.execute(
+                """
+                UPDATE transactions
+                SET status = 'COMMITTED',
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE transaction_id = ?
+                """,
+                (transaction_id,),
+            )
+
+            # Persist both changes atomically.
+            conn.commit()
+
+            return {
+                "transaction_id": transaction_id,
+                "status": "COMMITTED",
+                "confirmed_reservations": confirmed_count,
+                "already_committed": False,
+            }
+    
+    def abort_transaction(self, transaction_id: str):
+        """
+        Abort a local transaction and release
+        all pending reservations atomically.
+        """
+        if not transaction_id or not transaction_id.strip():
+            raise ValueError("transaction_id cannot be empty")
+
+        with self.get_connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+
+            transaction = conn.execute(
+                """
+                SELECT status
+                FROM transactions
+                WHERE transaction_id = ?
+                """,
+                (transaction_id,),
+            ).fetchone()
+
+            # Record ABORT even if the transaction
+            # has not arrived at this participant yet.
+            if transaction is None:
+                conn.execute(
+                    """
+                    INSERT INTO transactions (
+                        transaction_id,
+                        status
+                    )
+                    VALUES (?, 'ABORTED')
+                    """,
+                    (transaction_id,),
+                )
+
+                conn.commit()
+
+                return {
+                    "transaction_id": transaction_id,
+                    "status": "ABORTED",
+                    "cancelled_reservations": 0,
+                    "already_aborted": False,
+                }
+
+            current_status = transaction["status"]
+
+            # Repeated ABORT requests are safe.
+            if current_status == "ABORTED":
+                return {
+                    "transaction_id": transaction_id,
+                    "status": "ABORTED",
+                    "already_aborted": True,
+                }
+
+            # A committed transaction cannot be aborted.
+            if current_status == "COMMITTED":
+                raise ValueError(
+                    "Cannot ABORT a COMMITTED transaction"
+                )
+
+            if current_status not in ("ACTIVE", "PREPARED"):
+                raise ValueError(
+                    f"Invalid transaction state: {current_status}"
+                )
+
+            # Cancel all pending reservations.
+            cursor = conn.execute(
+                """
+                UPDATE reservations
+                SET status = 'CANCELLED'
+                WHERE transaction_id = ?
+                  AND status = 'PENDING'
+                """,
+                (transaction_id,),
+            )
+
+            cancelled_count = cursor.rowcount
+
+            # Persist the final transaction state.
+            conn.execute(
+                """
+                UPDATE transactions
+                SET status = 'ABORTED',
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE transaction_id = ?
+                """,
+                (transaction_id,),
+            )
+
+            conn.commit()
+
+            return {
+                "transaction_id": transaction_id,
+                "status": "ABORTED",
+                "cancelled_reservations": cancelled_count,
+                "already_aborted": False,
+            }
+
+
+
 
