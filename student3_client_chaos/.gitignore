@@ -1,0 +1,11 @@
+# Python virtual environment and caches (never commit these)
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Runtime output: databases, logs, journals and scenario reports
+runtime/
+*.db
+*.db-wal
+*.db-shm
