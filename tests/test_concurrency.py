@@ -106,7 +106,7 @@ def run_test():
         ):
             print("TEST PASSED: No overbooking under concurrency!")
         else:
-            print("TEST FAILED: Unexpected concurrency result!")
+            raise AssertionError("TEST FAILED: Unexpected concurrency result!")
 
 
 if __name__ == "__main__":

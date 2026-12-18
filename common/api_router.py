@@ -1,6 +1,6 @@
 
 from fastapi import APIRouter, HTTPException
-
+from typing import Literal
 from common.models import (
     TransactionRequest,
     ReserveRequest,
@@ -65,9 +65,7 @@ def create_transaction_router(
     @router.post("/prepare")
     def prepare_transaction(request: TransactionRequest):
         try:
-            result = tm.prepare_transaction(
-                request.transaction_id
-            )
+            result = tm.vote_prepare(request.transaction_id)
 
             return {
                 "service": service_name,
@@ -120,8 +118,15 @@ def create_transaction_router(
 
     # LIST TRANSACTIONS
     @router.get("")
-    def list_transactions():
-        transactions = tm.list_transactions()
+    def list_transactions(
+        status: Literal[
+            "ACTIVE",
+            "PREPARED",
+            "COMMITTED",
+            "ABORTED",
+        ] | None = None
+    ):
+        transactions = tm.list_transactions(status)
 
         return {
             "service": service_name,

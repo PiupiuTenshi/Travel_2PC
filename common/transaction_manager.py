@@ -62,22 +62,40 @@ class TransactionManager:
 
             return dict(row) if row else None
 
-    def list_transactions(self):
+    def list_transactions(self, status: str | None = None):
         """
-        Read all local transactions.
+        Read all local transactions or filter by status.
         """
+
+        valid_statuses = {
+            "ACTIVE",
+            "PREPARED",
+            "COMMITTED",
+            "ABORTED",
+        }
+
+        if status is not None and status not in valid_statuses:
+            raise ValueError(f"Invalid transaction status: {status}")
+
+        query = """
+            SELECT
+                transaction_id,
+                status,
+                created_at,
+                updated_at
+            FROM transactions
+        """
+
+        params = ()
+
+        if status is not None:
+            query += " WHERE status = ?"
+            params = (status,)
+
+        query += " ORDER BY created_at, transaction_id"
+
         with self.get_connection() as conn:
-            rows = conn.execute(
-                """
-                SELECT
-                    transaction_id,
-                    status,
-                    created_at,
-                    updated_at
-                FROM transactions
-                ORDER BY created_at, transaction_id
-                """
-            ).fetchall()
+            rows = conn.execute(query, params).fetchall()
 
             return [dict(row) for row in rows]
     
@@ -524,7 +542,171 @@ class TransactionManager:
                 "cancelled_reservations": cancelled_count,
                 "already_aborted": False,
             }
+    def vote_prepare(self, transaction_id: str):
+        if not transaction_id or not transaction_id.strip():
+            raise ValueError("transaction_id cannot be empty")
 
+        with self.get_connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
 
+            transaction = conn.execute(
+                """
+                SELECT status
+                FROM transactions
+                WHERE transaction_id = ?
+                """,
+                (transaction_id,),
+            ).fetchone()
 
+            # Case 1: Unknown transaction
+            if transaction is None:
+                conn.execute(
+                    """
+                    INSERT INTO transactions (transaction_id, status)
+                    VALUES (?, 'ABORTED')
+                    """,
+                    (transaction_id,),
+                )
 
+                conn.commit()
+
+                return {
+                    "transaction_id": transaction_id,
+                    "status": "ABORTED",
+                    "vote": "NO",
+                    "reason": "Transaction does not exist",
+                    "already_aborted": False,
+                }
+
+            current_status = transaction["status"]
+
+            # Case 2: Already prepared
+            if current_status == "PREPARED":
+                return {
+                    "transaction_id": transaction_id,
+                    "status": "PREPARED",
+                    "vote": "YES",
+                    "already_prepared": True,
+                }
+
+            # Case 3: Already aborted
+            if current_status == "ABORTED":
+                return {
+                    "transaction_id": transaction_id,
+                    "status": "ABORTED",
+                    "vote": "NO",
+                    "reason": "Transaction already aborted",
+                    "already_aborted": True,
+                }
+
+            # Case 4: Already committed
+            if current_status == "COMMITTED":
+                return {
+                    "transaction_id": transaction_id,
+                    "status": "COMMITTED",
+                    "vote": "YES",
+                    "already_committed": True,
+                }
+
+            if current_status != "ACTIVE":
+                raise ValueError(
+                    f"Invalid transaction state: {current_status}"
+                )
+
+            reservation_count = conn.execute(
+                """
+                SELECT COUNT(*)
+                FROM reservations
+                WHERE transaction_id = ?
+                  AND status = 'PENDING'
+                """,
+                (transaction_id,),
+            ).fetchone()[0]
+
+            # Case 5: Vote NO
+            if reservation_count == 0:
+                conn.execute(
+                    """
+                    UPDATE transactions
+                    SET status = 'ABORTED',
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE transaction_id = ?
+                    """,
+                    (transaction_id,),
+                )
+
+                conn.commit()
+
+                return {
+                    "transaction_id": transaction_id,
+                    "status": "ABORTED",
+                    "vote": "NO",
+                    "reason": "No PENDING reservation",
+                    "already_aborted": False,
+                }
+
+            # Case 6: Vote YES
+            conn.execute(
+                """
+                UPDATE transactions
+                SET status = 'PREPARED',
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE transaction_id = ?
+                """,
+                (transaction_id,),
+            )
+
+            conn.commit()
+
+            return {
+                "transaction_id": transaction_id,
+                "status": "PREPARED",
+                "vote": "YES",
+                "already_prepared": False,
+            }
+    def list_resources_with_availability(self):
+        with self.get_connection() as conn:
+            rows = conn.execute(
+                """
+                WITH resource_usage AS (
+                    SELECT
+                        r.resource_id,
+                        r.resource_name,
+                        r.total_capacity,
+                        SUM(
+                            CASE
+                                WHEN rs.status = 'PENDING'
+                                THEN rs.quantity
+                                ELSE 0
+                            END
+                        ) AS pending_capacity,
+                        SUM(
+                            CASE
+                                WHEN rs.status = 'CONFIRMED'
+                                THEN rs.quantity
+                                ELSE 0
+                            END
+                        ) AS confirmed_capacity
+                    FROM resources AS r
+                    LEFT JOIN reservations AS rs
+                        ON r.resource_id = rs.resource_id
+                    GROUP BY
+                        r.resource_id,
+                        r.resource_name,
+                        r.total_capacity
+                )
+                SELECT
+                    resource_id,
+                    resource_name,
+                    total_capacity,
+                    pending_capacity,
+                    confirmed_capacity,
+                    total_capacity
+                        - pending_capacity
+                        - confirmed_capacity AS available_capacity
+                FROM resource_usage
+                ORDER BY resource_id
+                """
+            ).fetchall()
+
+            return [dict(row) for row in rows]

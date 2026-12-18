@@ -1,0 +1,6 @@
+# Generated locally. Existing tracked files stay tracked.
+.venv*/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+data/*.db*

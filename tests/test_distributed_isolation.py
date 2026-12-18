@@ -1,19 +1,11 @@
 
 import sqlite3
-from pathlib import Path
+from rm_support import isolated_rm
+from rm_server import server
 from contextlib import closing
 from uuid import uuid4
 
 import httpx
-
-
-ROOT_DIR = Path(__file__).resolve().parent.parent
-
-AIRLINE_URL = "http://127.0.0.1:8001"
-HOTEL_URL = "http://127.0.0.1:8002"
-
-AIRLINE_DB = ROOT_DIR / "data" / "airline.db"
-HOTEL_DB = ROOT_DIR / "data" / "hotel.db"
 
 
 def post_request(client, base_url, action, payload):
@@ -56,6 +48,12 @@ def get_reservations(db_path, transaction_id):
 
 
 def main():
+    with isolated_rm() as airline, isolated_rm("hotel") as hotel:
+        with server(airline) as airline_url, server(hotel) as hotel_url:
+            check_isolation(airline_url, hotel_url, airline.db_path, hotel.db_path)
+
+
+def check_isolation(AIRLINE_URL, HOTEL_URL, AIRLINE_DB, HOTEL_DB):
     print("=== STEP 30: DISTRIBUTED ISOLATION TEST ===")
 
     # Generate a unique ID for every test execution.
@@ -68,7 +66,7 @@ def main():
     print("Transaction ID:", transaction_id)
     print()
 
-    with httpx.Client(timeout=10.0) as client:
+    with httpx.Client(timeout=10.0, trust_env=False) as client:
 
         # CASE 1: Both servers are running.
         airline_health = client.get(
