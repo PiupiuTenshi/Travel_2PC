@@ -135,14 +135,6 @@ if (app.Environment.IsDevelopment())
         return Results.Ok(new { transactionId = id, expired = true });
     });
 
-    // Writes PREPARING WITHOUT calling participants. Restart to test startup ABORT.
-    app.MapPost("/dev/transactions/{id:guid}/simulate-preparing",
-        async (Guid id, CoordinatorService service) =>
-    {
-        var updated = await service.ForcePreparingForDemoAsync(id);
-        if (!updated) return Results.Conflict(new { message = "TX not found or not ACTIVE" });
-        return Results.Ok(new { transactionId = id, status = "PREPARING" });
-    });
 }
 
 app.Run();

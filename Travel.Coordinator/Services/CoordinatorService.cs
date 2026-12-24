@@ -287,21 +287,6 @@ public sealed class CoordinatorService
         finally { gate.Release(); }
     }
 
-    public async Task<bool> ForcePreparingForDemoAsync(Guid id)
-    {
-        var gate = Gate(id);
-        await gate.WaitAsync();
-        try
-        {
-            var tx = await GetAsync(id);
-            if (tx?.Status != TransactionStatus.ACTIVE) return false;
-            await PersistStateAsync(id, TransactionStatus.ACTIVE,
-                TransactionStatus.PREPARING, "DEV_FORCE_PREPARING");
-            return true;
-        }
-        finally { gate.Release(); }
-    }
-
     private async Task<string> SafePrepareAsync(string participant, Guid id, CancellationToken ct)
     {
         try

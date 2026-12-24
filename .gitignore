@@ -1,8 +1,9 @@
 **/bin/
 **/obj/
-**/data/
 .vs/
 *.db
 *.db-shm
 *.db-wal
 Guild.md
+docs/
+/HUONG_DAN_TEST.md

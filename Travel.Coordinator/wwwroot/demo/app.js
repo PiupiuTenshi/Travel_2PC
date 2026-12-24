@@ -35,7 +35,6 @@ function updateButtons() {
   $('end').disabled = busy || transaction?.status !== 'ACTIVE';
   $('abort').disabled = busy || !['ACTIVE', 'PREPARING', 'ABORT_DECIDED'].includes(transaction?.status);
   $('expire').disabled = busy || transaction?.status !== 'ACTIVE';
-  $('preparing').disabled = busy || transaction?.status !== 'ACTIVE';
 }
 async function act(work) {
   if (busy) return;
@@ -133,10 +132,6 @@ $('pause').addEventListener('click', () => act(async () => {
 $('expire').addEventListener('click', () => act(async () => {
   await post(`/dev/transactions/${selectedId}/expire`);
   notice('Đã ép ACTIVE hết hạn. Chờ CleanupWorker xử lý.');
-}));
-$('preparing').addEventListener('click', () => act(async () => {
-  await post(`/dev/transactions/${selectedId}/simulate-preparing`);
-  notice('Đã ghi PREPARING giả lập. Khởi động lại chỉ Coordinator và xem DECISION_ABORT_STARTUP; thao tác này chưa gửi PREPARE thật.');
 }));
 async function poll() { await refresh(); setTimeout(poll, 1500); }
 poll();

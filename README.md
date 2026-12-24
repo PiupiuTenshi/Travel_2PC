@@ -4,8 +4,6 @@
 
 **Tiếng Việt:** Dự án .NET 10 này triển khai phần Student 1: các thao tác giao dịch, điều phối 2PC, nhật ký phục hồi bền vững và phục hồi Coordinator khi khởi động lại. Trang web cục bộ là công cụ kiểm tra. Hai participant đi kèm là mock phục vụ test, chưa phải máy chủ cơ sở dữ liệu của Student 2.
 
-[Hướng dẫn toàn bộ mã nguồn, phân công và quy trình xây dựng / Full Vietnamese code and implementation guide](HUONG_DAN_DU_AN.md)
-
 ## 1. Ownership / Phân công
 
 | Role / Vai trò | Responsibility / Trách nhiệm |
@@ -87,9 +85,9 @@ dotnet run --project ./Travel.Coordinator -- --urls http://localhost:5000
 
 **Tiếng Việt:** Trang có BEGIN, END, ABORT, tra cứu giao dịch, trạng thái ACK, lịch retry, nhật ký logic lưu trên đĩa và 30 giao dịch gần nhất. Trang dùng HTML/CSS/JavaScript thuần; không cần Node.js. Giao diện chỉ xuất hiện trong Development.
 
-**English:** Three small Development helpers remain for Coordinator recovery checks: pause/resume decision notifications, force ACTIVE expiry, and write a simulated PREPARING state. These are test aids, not a chaos-injection module or a booking client.
+**English:** Two small Development helpers remain for Coordinator recovery checks: pause/resume decision notifications and force ACTIVE expiry. PREPARING crash recovery is tested with a real in-flight PREPARE by `Test-Coordinator.ps1`; no simulated-state API is needed. These are test aids, not a chaos-injection module or a booking client.
 
-**Tiếng Việt:** Giữ ba công cụ nhỏ trong Development để kiểm chứng phục hồi Coordinator: tạm dừng/tiếp tục gửi quyết định, ép ACTIVE hết hạn và ghi trạng thái PREPARING giả lập. Đây là công cụ hỗ trợ test, chưa phải mô-đun chaos injector hoặc client đặt chỗ.
+**Tiếng Việt:** Giữ hai công cụ nhỏ trong Development để kiểm chứng phục hồi Coordinator: tạm dừng/tiếp tục gửi quyết định và ép ACTIVE hết hạn. Phục hồi PREPARING được kiểm tra bằng PREPARE thật đang chạy trong `Test-Coordinator.ps1`, không cần API ghi trạng thái giả lập. Đây là công cụ hỗ trợ test, chưa phải mô-đun chaos injector hoặc client đặt chỗ.
 
 ## 4. Tests / Kiểm thử
 
@@ -100,6 +98,10 @@ dotnet run --project ./Travel.Coordinator -- --urls http://localhost:5000
 ```powershell
 ./scripts/Smoke-Test.ps1
 ```
+
+**English:** To run one case, use the corresponding `Test-*.ps1` script. For example, run `./scripts/Test-VoteNo.ps1 -Participant Airline`. Use `./scripts/Test-Interactive.ps1` to choose a case and enter its parameters at the keyboard.
+
+**Tiếng Việt:** Để chạy riêng một ca, dùng script `Test-*.ps1` tương ứng, ví dụ `./scripts/Test-VoteNo.ps1 -Participant Airline`. Chạy `./scripts/Test-Interactive.ps1` để chọn ca và nhập tham số từ bàn phím.
 
 **English:** After restore/build, the following script publishes an isolated copy, starts its own processes on ports `16000`–`16003`, uses a temporary database, and tests actual Coordinator process termination and restart. It stops only the processes it created. Logs and test data remain in the temporary directory printed by the script.
 

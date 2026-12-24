@@ -1,6 +1,8 @@
 **/bin/
 **/obj/
-**/data/
+**/*.db
+**/*.db-shm
+**/*.db-wal
 **/.vs/
 **/.vscode/
 **/.git/
