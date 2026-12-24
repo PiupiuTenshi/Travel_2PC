@@ -7,3 +7,7 @@
 **/.vscode/
 **/.git/
 *.zip
+.travel2pc-local/
+**/.venv*/
+**/__pycache__/
+**/.pytest_cache/
