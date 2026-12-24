@@ -1,0 +1,61 @@
+{
+  "mode": "mock",
+  "api_profiles": {
+    "coordinator": "sv1-v1",
+    "resource_manager": "sv2-v1"
+  },
+  "services": {
+    "airline": {
+      "url": "http://127.0.0.1:18001",
+      "health_path": "/health",
+      "db_path": "{run_dir}/airline.db",
+      "command": ["{python}", "-m", "mock_services.resource_manager",
+                  "--name", "airline", "--port", "18001",
+                  "--db", "{run_dir}/airline.db", "--seed", "{run_dir}/seed_airline.json"]
+    },
+    "hotel": {
+      "url": "http://127.0.0.1:18002",
+      "health_path": "/health",
+      "db_path": "{run_dir}/hotel.db",
+      "command": ["{python}", "-m", "mock_services.resource_manager",
+                  "--name", "hotel", "--port", "18002",
+                  "--db", "{run_dir}/hotel.db", "--seed", "{run_dir}/seed_hotel.json"]
+    },
+    "coordinator": {
+      "url": "http://127.0.0.1:18000",
+      "health_path": "/health",
+      "command": ["{python}", "-m", "mock_services.coordinator", "--port", "18000",
+                  "--db", "{run_dir}/coordinator.db",
+                  "--participant", "airline=http://127.0.0.1:18101",
+                  "--participant", "hotel=http://127.0.0.1:18102",
+                  "--participant-timeout", "2", "--active-ttl", "{active_ttl}",
+                  "--retry-scan", "0.5", "--retry-cap", "4"]
+    }
+  },
+  "start_order": ["airline", "hotel", "coordinator"],
+  "proxy": {
+    "control_port": 18199,
+    "listeners": {
+      "coordinator": 18100,
+      "airline": 18101,
+      "hotel": 18102
+    }
+  },
+  "client": {
+    "coordinator_url": "http://127.0.0.1:18100",
+    "resource_managers": {
+      "airline": "http://127.0.0.1:18101",
+      "hotel": "http://127.0.0.1:18102"
+    },
+    "request_timeout_s": 5.0,
+    "retry": {
+      "max_attempts": 8,
+      "base_delay_s": 0.2,
+      "max_delay_s": 2.0,
+      "deadline_s": 30.0
+    }
+  },
+  "defaults": {
+    "active_ttl": "30"
+  }
+}
