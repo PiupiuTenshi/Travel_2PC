@@ -36,7 +36,10 @@ def run(checker_state, journal=None):
 
 def test_healthy_state_passes_everything():
     s = state({"t1": "COMMITTED", "t2": "ABORTED"}, {"t1": "COMMITTED", "t2": "ABORTED"},
-              {"t1": "COMMITTED", "t2": "ABORTED"})
+              {"t1": "COMMITTED", "t2": "ABORTED"},
+              reservations={name: [{"transaction_id": "t1", "resource_id": rid,
+                                    "quantity": 1, "status": "CONFIRMED"}]
+                            for name, rid in [("airline", "FL"), ("hotel", "RM")]})
     journal = FakeJournal([entry("k1", "t1", Outcome.COMMITTED),
                            entry("k2", "t2", Outcome.ABORTED)],
                           {"k1": ["t1"], "k2": ["t2"]})
@@ -85,3 +88,14 @@ def test_leftover_holds_and_open_decisions_are_reported():
     check = run(s)["locks_released"]
     assert not check.ok
     assert "PENDING" in check.details and "PREPARED" in check.details
+
+
+def test_unknown_outcome_and_missing_reservation_are_violations():
+    s = state({"t": "COMMITTED"}, {"t": "COMMITTED"}, {"t": "COMMITTED"})
+    checks = run(s, FakeJournal([entry("k", "t", Outcome.UNKNOWN)]))
+    assert not checks["client_agreement"].ok
+    assert not checks["reservation_agreement"].ok
+
+
+def test_unreachable_coordinator_cannot_settle():
+    assert InvariantChecker.open_items(state({}, {}, {"t": "UNREACHABLE"}))

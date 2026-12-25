@@ -12,6 +12,13 @@ import re
 import time
 from dataclasses import asdict, dataclass
 
+_PHASES = {
+    f"{prefix}/{operation}": message
+    for prefix in ("/transactions", "/api/2pc")
+    for operation, message in (("prepare", "VOTE_REQUEST"), ("commit", "GLOBAL_COMMIT"),
+                               ("abort", "GLOBAL_ABORT"))
+}
+
 _TX_IN_PATH = re.compile(r"/api/transactions/([^/]+)")
 
 
@@ -29,10 +36,9 @@ def _message_name(target: str, method: str, path: str) -> tuple[str, str]:
         if method == "GET" and _TX_IN_PATH.fullmatch(path.rstrip("/")):
             return "client->coordinator", "STATUS_QUERY"
         return "client->coordinator", f"{method} {path}"
+    if path in _PHASES:
+        return f"coordinator->{target}", _PHASES[path]
     names = {
-        "/transactions/prepare": ("coordinator", "VOTE_REQUEST"),
-        "/transactions/commit": ("coordinator", "GLOBAL_COMMIT"),
-        "/transactions/abort": ("coordinator", "GLOBAL_ABORT"),
         "/transactions/begin": ("client", "RM_BEGIN"),
         "/transactions/reserve": ("client", "RM_RESERVE"),
     }
@@ -55,18 +61,29 @@ def _tx_id(path: str, body: bytes) -> str | None:
 
 def summarize_reply(path: str, status: int | None, body: bytes) -> str:
     if status is None:
-        return "no reply"
+        return "NO_RESPONSE"
     try:
         data = json.loads(body) if body else {}
     except ValueError:
         data = {}
     if not isinstance(data, dict):
         return f"{status}"
-    if path == "/transactions/prepare":
-        if status == 200 and data.get("vote") == "YES":
-            return "200 VOTE_COMMIT"
-        if status == 409:
+    phase = _PHASES.get(path)
+    if phase == "VOTE_REQUEST":
+        if status == 200:
+            vote = data.get("vote")
+            if vote == "YES":
+                return "200 VOTE_COMMIT" + (" (already COMMITTED)" if data.get("status") == "COMMITTED" else "")
+            if vote == "NO":
+                return "200 VOTE_ABORT"
+            return "200 INVALID_VOTE"
+        if status == 409 and path == "/transactions/prepare":
             return f"409 VOTE_ABORT ({data.get('detail', '')})"
+    if phase in ("GLOBAL_COMMIT", "GLOBAL_ABORT") and status == 200:
+        expected = "COMMITTED" if phase == "GLOBAL_COMMIT" else "ABORTED"
+        if data.get("status") == expected:
+            return f"200 ACK {expected}"
+        return "200 INVALID_DECISION_RESPONSE"
     if "status" in data and status < 400:
         tx = data.get("transactionId")
         return f"{status} {data['status']}" + (f" tx={str(tx)[:8]}" if tx and "/end" not in path
@@ -122,6 +139,8 @@ class Trace:
     def finish(record: TraceRecord, path: str, status: int | None, body: bytes,
                started: float, override: str | None = None) -> None:
         record.reply = override or summarize_reply(path, status, body)
+        if override and status is None:
+            record.reply = "NO_RESPONSE " + override
         record.latency_ms = round((time.monotonic() - started) * 1000, 1)
 
     def event(self, text: str) -> None:

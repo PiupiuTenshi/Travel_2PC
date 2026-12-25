@@ -44,7 +44,7 @@ def cmd_list(_: argparse.Namespace) -> int:
 async def _run(args: argparse.Namespace) -> int:
     config = load_config(args.config)
     selected = _select(args.ids)
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     runs_root = RUNTIME / "runs" / stamp
     results: list[ScenarioResult] = []
     print(f"config: {args.config}   runs: {runs_root}")
@@ -65,22 +65,36 @@ async def _run(args: argparse.Namespace) -> int:
 
 async def _up(args: argparse.Namespace) -> int:
     config = load_config(args.config)
-    run_dir = RUNTIME / "live" / datetime.now().strftime("%Y%m%d-%H%M%S")
-    harness = Harness(config, run_dir, control_api=True)
+    run_dir = RUNTIME / "live" / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    if args.direct:
+        if config.get("mode") != "real":
+            raise SystemExit("--direct requires the real services")
+        services = config["services"]
+        config["proxy"]["listeners"] = {}
+        config["client"]["coordinator_url"] = services["coordinator"]["url"]
+        for rm in ("airline", "hotel"):
+            url = services[rm]["url"]
+            config["client"]["resource_managers"][rm] = url
+            services["coordinator"]["env"]["Participants__" + rm.capitalize()] = url + "/"
+    harness = Harness(config, run_dir, control_api=not args.direct)
+    marker = run_dir / "running"
     await harness.start()
     try:
         client = config["client"]
+        marker.touch(exist_ok=False)
         print("Moi truong demo dang chay (Ctrl+C de dung):")
-        print(f"  coordinator (qua proxy): {client['coordinator_url']}")
+        print(f"  coordinator   : {client['coordinator_url']}")
         for name, url in client["resource_managers"].items():
-            print(f"  {name:<10} (qua proxy): {url}")
-        print(f"  control API             : http://127.0.0.1:{config['proxy']['control_port']}")
+            print(f"  {name:<10}   : {url}")
+        if not args.direct:
+            print(f"  control API             : http://127.0.0.1:{config['proxy']['control_port']}")
         print(f"  thu muc chay            : {run_dir}")
-        print("Terminal khac: python -m travel_client book ... / python -m chaos_injector ...",
-              flush=True)
-        await asyncio.Event().wait()
+        print(f"  client journal          : {run_dir / 'client_journal.db'}", flush=True)
+        while not (run_dir / "stop.request").exists():
+            await asyncio.sleep(0.3)
     finally:
         await harness.stop()
+        marker.unlink(missing_ok=True)
         print("da dung tat ca dich vu")
     return 0
 
@@ -98,8 +112,11 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--repeat", type=int, default=1, help="run the selection N times")
     run.add_argument("-v", "--verbose", action="store_true", help="print the message trace")
     up = sub.add_parser("up", help="start services + chaos proxy + control API and wait")
+    up.add_argument("--direct", action="store_true", help="bypass proxy and control API")
     up.add_argument("--config", default="config/mock.json")
     args = parser.parse_args(argv)
+    if args.command == "run" and args.repeat < 1:
+        parser.error("--repeat must be positive")
     if args.command == "list":
         return cmd_list(args)
     try:

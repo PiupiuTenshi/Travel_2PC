@@ -3,14 +3,13 @@
 Phần việc của Sinh viên 3 trong đồ án *Distributed Travel Reservation System with Two-Phase Commit*:
 
 1. **Booking client**: gửi yêu cầu đặt "vé máy bay + phòng khách sạn" đồng thời, dùng
-   **idempotency key** để retry không bao giờ làm khách bị trừ tiền / đặt chỗ hai lần.
+   **idempotency key** và journal cục bộ để tiếp tục giao dịch đã biết ID khi retry.
 2. **Chaos injector**: chèn lỗi mạng (trễ, mất request, mất reply, lỗi HTTP) và **crash tiến trình thật**
    (Coordinator hoặc Resource Manager) ngay giữa giao dịch 2PC.
 3. **Bộ kịch bản + bộ kiểm tra bất biến**: chạy tự động S1–S10, kiểm tra hệ thống có giữ được tính
    nguyên tử hay không, rồi xuất báo cáo Markdown/JSON kèm trace thông điệp 2PC.
 
-Ngôn ngữ: **Python ≥ 3.11** (đã chạy trên 3.14). Không phải sửa một dòng code nào của SV1/SV2: mọi thứ
-được nối với nhau qua URL trong file cấu hình.
+Bản tích hợp dùng Python 3.12, .NET 10 và hai môi trường Python riêng. Xem [hướng dẫn ở root](../README.md).
 
 ---
 
@@ -21,7 +20,7 @@ cd Travel_2PC/student3_client_chaos
 python -m venv .venv
 .\.venv\Scripts\python -m pip install -r requirements.txt
 
-.\.venv\Scripts\python -m pytest                     # 62 unit test (~1 s)
+.\.venv\Scripts\python -m pytest                     # kiểm thử Student 3
 .\.venv\Scripts\python -m scenarios list             # danh sách kịch bản
 .\.venv\Scripts\python -m scenarios run all          # chạy S1..S10 (~80 s), in PASS/FAIL
 .\.venv\Scripts\python -m scenarios run S3 S3b -v    # chạy vài kịch bản, in trace thông điệp
@@ -34,7 +33,7 @@ Mặc định mọi thứ chạy với **mock** của Coordinator (SV1) và RM (
 theo API và schema của hai bạn, nên phần SV3 phát triển và demo được độc lập. Muốn chạy với hệ thống thật
 thì xem [mục 7](#7-chạy-với-hệ-thống-thật-của-sv1--sv2).
 
-### Demo trực tiếp (3 terminal)
+### Demo với mock (3 terminal)
 
 ```powershell
 # Terminal 1: bật Coordinator + 2 RM + chaos proxy + control API, chờ Ctrl+C
@@ -82,7 +81,7 @@ trực tiếp RM để `begin` + `reserve`; còn PREPARE/COMMIT/ABORT là việc
 | `chaos_injector/` | `proxy.py`, `rules.py`, `trace.py`, `processes.py`, `harness.py` (gom tất cả + control API), `__main__.py` (CLI) |
 | `scenarios/` | `catalog.py` (S1–S10), `invariants.py`, `context.py` (vòng đời một kịch bản), `report.py`, `__main__.py` |
 | `mock_services/` | Coordinator và RM giả lập, chỉ dùng để phát triển và test |
-| `config/` | `mock.json` (mặc định), `real.example.json` (mẫu cho hệ thống thật) |
+| `config/` | `mock.json` (mặc định), `merged-local.json` (client trực tiếp), `merged-chaos.json` (tích hợp qua proxy) |
 | `tests/` | unit test (pytest) |
 
 ---
@@ -177,8 +176,7 @@ Mỗi kịch bản chạy trên **database mới hoàn toàn**: cài rule, đặ
 | S9 | client chết sau khi giữ chỗ (trước END) | client mới cùng key làm tiếp tx cũ → COMMITTED, 0 tx mới | WAL phía client |
 | S10 | 30 booking + 5 loại lỗi ngẫu nhiên (seed 2026) | mọi booking có kết quả cuối, mọi bất biến đúng | tổng hợp |
 
-S10 dùng seed cố định cho các quyết định ngẫu nhiên, nhưng thứ tự các request đồng thời còn phụ thuộc
-thời gian chạy, nên số lỗi được kích hoạt mỗi lần hơi khác nhau. Các bất biến thì lần nào cũng phải đúng.
+S10 dùng seed 2026 với chuỗi ngẫu nhiên riêng cho từng rule. Thứ tự request đồng thời và số lần retry có thể thay đổi. Phải có đủ 30 kết quả cuối và cả năm rule đều đã kích hoạt. S6 và S7 còn phải có lịch sử start → kill → start đúng tiến trình. Mỗi giao dịch cần một quyết định trước hai ACK. Hệ thống chưa ổn định hoặc thiếu bằng chứng sẽ bị đánh dấu FAIL.
 
 ### Bất biến (`scenarios/invariants.py`)
 
@@ -189,6 +187,7 @@ thời gian chạy, nên số lỗi được kích hoạt mỗi lần hơi khác
 | `client_agreement` | điều client báo cho khách (COMMITTED/ABORTED) đúng với thực tế ở RM |
 | `no_duplicate_booking` | một idempotency key có nhiều nhất 1 transaction được commit |
 | `no_overbooking` | PENDING + CONFIRMED ≤ capacity với mọi tài nguyên |
+| `reservation_agreement` | COMMIT phải có CONFIRMED ở cả hai RM, ABORT chỉ được có CANCELLED nếu đã giữ chỗ |
 | `locks_released` | sau khi ổn định: không còn PENDING, PREPARED hay quyết định chưa gửi xong |
 
 ---
@@ -201,25 +200,24 @@ nên nếu SV1/SV2 đổi API thì chỉ cần thêm một profile mới.
 * **Coordinator `sv1-v1`**: `POST /api/transactions` → `{transactionId, status, ...}`;
   `POST /api/transactions/{id}/end`, `/abort` (409 nếu đã quyết COMMIT); `GET /api/transactions/{id}`
   (404 nếu không có); trạng thái `ACTIVE, PREPARING, COMMIT_DECIDED, ABORT_DECIDED, COMMITTED, ABORTED`.
-* **Resource Manager `sv2-v1`**: `POST /transactions/{begin|reserve|prepare|commit|abort}` với body
-  snake_case `{transaction_id[, resource_id, quantity]}`; từ chối nghiệp vụ là HTTP 409 `{"detail": ...}`;
-  schema SQLite `resources / transactions / reservations` (bộ kiểm tra bất biến đọc thẳng các bảng này).
+* **Resource Manager `sv2-v1`** nhận BEGIN và RESERVE từ Client ở `/transactions/begin` và `/transactions/reserve` với `transaction_id`. Coordinator thật gửi `transactionId` tới `/api/2pc/{prepare,commit,abort}`. Mock dùng `/transactions/{prepare,commit,abort}`. Xem [API của RM](../student2_resource_managers/docs/API_CONTRACT.md).
+* PREPARE có thể trả YES hoặc NO trong HTTP 200. Trace phân biệt `VOTE_COMMIT`, `VOTE_ABORT`, `NO_RESPONSE` và lỗi HTTP. Nếu COMMIT hoặc ABORT trả trạng thái cuối tương ứng, trace ghi ACK.
 
 ---
 
 ## 7. Chạy với hệ thống thật của SV1 + SV2
 
-1. Tạo bản checkout **riêng** cho code SV2 (vì `reset_db` sẽ xoá và seed lại DB trước mỗi kịch bản):
-   `git worktree add ../../_sv2 origin/student2`
-2. `copy config\real.example.json config\real.json`, rồi sửa `defaults.sv1_dir` / `sv2_dir` nếu cần.
-   Coordinator của SV1 được trỏ tới proxy qua biến môi trường `Participants__Airline/Hotel`.
-3. `.\.venv\Scripts\python -m scenarios run all --config config/real.json`
+Chạy `./scripts/Setup-Integrated.ps1` từ root, sau đó vào `student3_client_chaos` và chạy một trong các lệnh sau.
 
-Dịch vụ nào không có `command` trong config được coi là *external*: harness chỉ kiểm tra `/health`
-chứ không crash được nó (các kịch bản mạng vẫn chạy được).
-**Lưu ý:** hiện tại Coordinator của SV1 gọi RM ở `/api/2pc/*` với `transactionId`, còn RM của SV2 mở
-`/transactions/*` với `transaction_id`. Hai bên cần thống nhất API thì 2PC thật mới chạy được; khi đó
-S1 sẽ là phép thử tích hợp đầu tiên.
+~~~powershell
+& ./.venv/Scripts/python.exe -m scenarios run all --config config/merged-chaos.json
+& ./.venv/Scripts/python.exe -m scenarios run S4 S5 S6 S7 S10 --config config/merged-chaos.json -v
+& ./.venv/Scripts/python.exe -m scenarios up --config config/merged-chaos.json
+~~~
+
+Khi dùng `up`, mở terminal khác trong cùng thư mục. Để thử S6, chạy `& ./.venv/Scripts/python.exe -m chaos_injector add crash_after_reply --target hotel --path /api/2pc/prepare --restart-after-ms 1500`. Gửi booking qua `--config config/merged-chaos.json` với `--journal` trỏ tới đường dẫn do `up` in ra. Dừng demo trước khi chạy các ca tự động.
+
+Proxy nghe tại 18100, 18101 và 18102 rồi chuyển yêu cầu đến 5000, 8001 và 8002. Mỗi lần chạy dùng thư mục riêng. `rm-state.json` lưu sức chứa trước và sau, trạng thái giao dịch và các giữ chỗ. `trace.txt` lưu đủ thông điệp kể cả khi báo cáo rút gọn S8, S10. Harness từ chối `reset_db=true`. Mẫu `real.example.json` chỉ dành cho checkout riêng có hỗ trợ các biến môi trường DB mới.
 
 ---
 
@@ -228,8 +226,8 @@ S1 sẽ là phép thử tích hợp đầu tiên.
 * **Git Bash tự đổi đường dẫn**: `--path /transactions/prepare` biến thành `D:/.../Git/transactions/prepare`.
   Rule sẽ báo lỗi rõ ràng; hãy dùng PowerShell hoặc đặt `MSYS_NO_PATHCONV=1` trước lệnh.
 * Kết nối tới một cổng localhost đã đóng mất khoảng **2 s** mới bị từ chối (Windows thử lại SYN), nên một
-  dịch vụ vừa bị kill trông giống timeout hơn là "connection refused". Trace sẽ ghi `arrived LATE` khi
+  dịch vụ vừa bị kill trông giống timeout hơn là "connection refused". Trace sẽ ghi `NO_RESPONSE (late reply: ...)` khi
   thông điệp tới nơi sau khi bên gọi đã bỏ cuộc.
-* Trước khi khởi động, harness kiểm tra các cổng 18000–18002, 18100–18102 (và 18199 với `up`) còn trống.
+* Trước khi khởi động, harness kiểm tra các cổng dịch vụ (18000–18002 với mock, 5000 và 8001–8002 với bản tích hợp), 18100–18102 qua proxy và 18199 với `up` qua proxy còn trống.
   Nếu một tiến trình cũ vẫn còn sống, nó dừng lại và báo lỗi thay vì chạy nhầm với database cũ.
 * Dừng `scenarios up` bằng **Ctrl+C** để harness tắt sạch các tiến trình con.

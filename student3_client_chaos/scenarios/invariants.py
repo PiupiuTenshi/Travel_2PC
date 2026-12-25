@@ -61,7 +61,7 @@ class SystemState:
 def read_rm(db_path: Path) -> tuple[dict[str, str], list[dict], dict[str, int]]:
     for attempt in range(20):
         try:
-            conn = sqlite3.connect(db_path, timeout=5.0)
+            conn = sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5.0)
             try:
                 conn.row_factory = sqlite3.Row
                 conn.execute("PRAGMA query_only=ON")  # never write by accident
@@ -113,10 +113,10 @@ class InvariantChecker:
                 if row["status"] == "PENDING":
                     items.append(f"{rm}: PENDING hold for tx {row['transaction_id'][:8]}")
             for tx, status in state.rm_tx[rm].items():
-                if status == "PREPARED":
-                    items.append(f"{rm}: tx {tx[:8]} still PREPARED (in doubt)")
+                if status in ("ACTIVE", "PREPARED"):
+                    items.append(f"{rm}: tx {tx[:8]} still {status}")
         for tx, status in state.coordinator.items():
-            if status in ("PREPARING", "COMMIT_DECIDED", "ABORT_DECIDED", "UNREACHABLE"):
+            if status not in ("COMMITTED", "ABORTED"):
                 items.append(f"coordinator: tx {tx[:8]} is {status}")
         return items
 
@@ -140,21 +140,24 @@ class InvariantChecker:
                             "; ".join(partial) or f"{len(all_tx)} transactions all-or-nothing"))
 
         contradictions = []
-        for tx, coord in state.coordinator.items():
+        for tx in sorted(all_tx):
+            coord = state.coordinator.get(tx)
             committed = state.committed_at(tx)
             aborted = [rm for rm in RMS if state.rm_tx[rm].get(tx) == "ABORTED"]
             if coord is None:
-                if committed:
-                    contradictions.append(f"{tx[:8]} unknown to coordinator but committed")
+                contradictions.append(f"{tx[:8]} unknown to coordinator")
                 continue
             try:
                 decision = TxState(coord)
             except ValueError:
+                contradictions.append(f"{tx[:8]} invalid state {coord}")
                 continue
             if decision.is_abort and committed:
                 contradictions.append(f"{tx[:8]} coordinator {coord} but committed at {committed}")
             if decision.is_commit and aborted:
                 contradictions.append(f"{tx[:8]} coordinator {coord} but aborted at {aborted}")
+            if decision is TxState.ABORTED and len(aborted) != 2:
+                contradictions.append(f"{tx[:8]} coordinator ABORTED but RMs {aborted}")
             if decision is TxState.COMMITTED and len(committed) != 2:
                 contradictions.append(f"{tx[:8]} coordinator COMMITTED but RMs {committed}")
         checks.append(Check("coordinator_agreement", not contradictions,
@@ -169,12 +172,12 @@ class InvariantChecker:
             committed = state.committed_at(entry.tx_id)
             if entry.outcome is Outcome.COMMITTED and len(committed) != 2:
                 wrong.append(f"{entry.idem_key[:8]} told COMMITTED, RMs committed {committed}")
-            if entry.outcome is Outcome.ABORTED and committed:
-                wrong.append(f"{entry.idem_key[:8]} told ABORTED, but committed at {committed}")
+            if entry.outcome is Outcome.ABORTED and state.coordinator.get(entry.tx_id) != "ABORTED":
+                wrong.append(f"{entry.idem_key[:8]} told ABORTED without matching coordinator state at {committed}")
         detail = "; ".join(wrong) or "every reported outcome is true"
         if unknown:
             detail += f" ({unknown} booking(s) without a final outcome)"
-        checks.append(Check("client_agreement", not wrong, detail))
+        checks.append(Check("client_agreement", not wrong and not unknown, detail))
 
         duplicates = []
         for key, attempts in self.journal.attempts().items():
@@ -197,6 +200,22 @@ class InvariantChecker:
                     over.append(f"{rm}:{resource} {quantity}/{capacity}")
         checks.append(Check("no_overbooking", not over,
                             "; ".join(over) or "capacity respected everywhere"))
+
+        invalid = []
+        for rm in RMS:
+            confirmed = set()
+            for row in state.reservations[rm]:
+                tx = row["transaction_id"]
+                expected = {"COMMITTED": "CONFIRMED", "ABORTED": "CANCELLED"}.get(
+                    state.rm_tx[rm].get(tx))
+                if row["status"] != expected:
+                    invalid.append(f"{rm} {tx[:8]}: {row['status']} expected {expected}")
+                if row["status"] == "CONFIRMED":
+                    confirmed.add(tx)
+            for tx, status in state.rm_tx[rm].items():
+                if status == "COMMITTED" and tx not in confirmed:
+                    invalid.append(f"{rm} {tx[:8]}: missing CONFIRMED reservation")
+        checks.append(Check("reservation_agreement", not invalid, "; ".join(invalid)))
 
         items = self.open_items(state)
         checks.append(Check("locks_released", not items,

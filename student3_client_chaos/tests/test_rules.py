@@ -74,3 +74,18 @@ def test_from_dict_round_trip_and_unknown_fields():
     assert (copy.action, copy.target, copy.delay_ms, copy.note) == ("delay", "hotel", 250, "slow")
     with pytest.raises(ValueError):
         FaultRule.from_dict({"action": "delay", "colour": "red"})
+
+
+def test_seed_is_stable_across_concurrent_endpoints():
+    def samples(interleave):
+        engine = RuleEngine(seed=2026)
+        for target in ("hotel", "airline"):
+            engine.add(FaultRule(action="error", target=target, probability=0.3, times=None))
+        results = []
+        for _ in range(30):
+            if interleave:
+                engine.pick("airline", "POST", "/prepare")
+            results.append(bool(engine.pick("hotel", "POST", "/prepare")))
+        return results
+
+    assert samples(True) == samples(False)

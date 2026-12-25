@@ -6,7 +6,10 @@ using Travel.Coordinator.Services;
 
 var builder = WebApplication.CreateBuilder(args);
 
-var dataDirectory = Path.Combine(builder.Environment.ContentRootPath, "data");
+// A scenario keeps its own recovery log across restarts. Normal launches still use ./data.
+var dataDirectory = Path.GetFullPath(
+    builder.Configuration["Coordinator:DataDirectory"] ?? "data",
+    builder.Environment.ContentRootPath);
 Directory.CreateDirectory(dataDirectory);
 var databasePath = Path.Combine(dataDirectory, "coordinator.db");
 Console.WriteLine($"Coordinator SQLite database: {databasePath}");
@@ -21,7 +24,7 @@ builder.Services.AddSingleton(settings);
 builder.Services.AddSingleton<SqliteDurabilityInterceptor>();
 builder.Services.AddDbContextFactory<CoordinatorDbContext>((sp, options) =>
 {
-    options.UseSqlite($"Data Source={databasePath}");
+    options.UseSqlite(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder { DataSource = databasePath }.ToString());
     options.AddInterceptors(sp.GetRequiredService<SqliteDurabilityInterceptor>());
 });
 

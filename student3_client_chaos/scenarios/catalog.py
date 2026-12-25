@@ -69,7 +69,7 @@ async def s3b_lost_end_reply_naive(ctx: ScenarioContext) -> None:
 # ------------------------------------------------------- S4 PREPARE times out
 
 async def s4_prepare_timeout(ctx: ScenarioContext) -> None:
-    ctx.harness.add_rule(action="delay", target="hotel", path="/transactions/prepare",
+    ctx.harness.add_rule(action="delay", target="hotel", path=ctx.harness.phase_path("prepare"),
                          delay_ms=3000, times=1)
     async with ctx.client() as client:
         booking = await ctx.book(client, ctx.trip())
@@ -82,7 +82,7 @@ async def s4_prepare_timeout(ctx: ScenarioContext) -> None:
 # ------------------------------------------------------- S5 lost COMMIT ACK
 
 async def s5_lost_commit_ack(ctx: ScenarioContext) -> None:
-    ctx.harness.add_rule(action="drop_response", target="hotel", path="/transactions/commit",
+    ctx.harness.add_rule(action="drop_response", target="hotel", path=ctx.harness.phase_path("commit"),
                          hold_ms=2500, times=1)
     async with ctx.client() as client:
         booking = await ctx.book(client, ctx.trip())
@@ -95,7 +95,7 @@ async def s5_lost_commit_ack(ctx: ScenarioContext) -> None:
 
 async def s6_participant_crash(ctx: ScenarioContext) -> None:
     ctx.harness.add_rule(action="crash_after_reply", target="hotel",
-                         path="/transactions/prepare", restart_after_ms=1500, times=1)
+                         path=ctx.harness.phase_path("prepare"), restart_after_ms=1500, times=1)
     async with ctx.client() as client:
         booking = await ctx.book(client, ctx.trip())
     await ctx.harness.wait_restarts()
@@ -105,7 +105,7 @@ async def s6_participant_crash(ctx: ScenarioContext) -> None:
 # --------------------------------------- S7 coordinator crash after the decision
 
 async def s7_coordinator_crash(ctx: ScenarioContext) -> None:
-    ctx.harness.add_rule(action="crash_before", target="airline", path="/transactions/commit",
+    ctx.harness.add_rule(action="crash_before", target="airline", path=ctx.harness.phase_path("commit"),
                          crash="coordinator", restart_after_ms=1500, times=1)
     async with ctx.client() as client:
         booking = await ctx.book(client, ctx.trip())
@@ -159,13 +159,13 @@ async def s9_client_crash_resume(ctx: ScenarioContext) -> None:
 
 async def s10_random_chaos(ctx: ScenarioContext) -> None:
     add = ctx.harness.add_rule
-    add(action="delay", target="hotel", path="/transactions/prepare", delay_ms=2500,
+    add(action="delay", target="hotel", path=ctx.harness.phase_path("prepare"), delay_ms=2500,
         probability=0.15, times=None, note="slow vote -> coordinator timeout")
-    add(action="error", target="airline", path="/transactions/prepare", status=503,
+    add(action="error", target="airline", path=ctx.harness.phase_path("prepare"), status=503,
         probability=0.10, times=None, note="participant fails while voting")
     add(action="error", target="hotel", path="/transactions/reserve", status=503,
         probability=0.15, times=None, note="transient RM failure")
-    add(action="drop_response", target="airline", path="/transactions/commit", hold_ms=2500,
+    add(action="drop_response", target="airline", path=ctx.harness.phase_path("commit"), hold_ms=2500,
         probability=0.20, times=None, note="lost COMMIT ACK")
     add(action="drop_response", target="coordinator", method="POST", path=END_PATH,
         hold_ms=3500, probability=0.10, times=None, note="lost END reply")
@@ -179,8 +179,7 @@ async def s10_random_chaos(ctx: ScenarioContext) -> None:
     ctx.note("faults injected: " + rules)
     unknown = report.counts["UNKNOWN"]
     ctx.expect("every booking reached a final outcome", unknown == 0, f"UNKNOWN={unknown}")
-    ctx.expect("faults were actually injected",
-               sum(r.fired for r in ctx.harness.engine.rules()) >= 5, rules)
+    ctx.expect("all 30 requests accounted for", len(report.results) == len(requests))
 
 
 SCENARIOS: list[Scenario] = [

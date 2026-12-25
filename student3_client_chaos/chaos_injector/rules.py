@@ -108,19 +108,28 @@ class RuleEngine:
 
     def __init__(self, seed: int | None = None):
         self._rules: list[FaultRule] = []
-        self._rng = random.Random(seed)
+        self._seed = seed
+        self._streams: dict[str, random.Random] = {}
+        self._sequence = 0
 
     def add(self, rule: FaultRule) -> FaultRule:
+        # Independent streams keep a seeded rule reproducible even when
+        # concurrent requests on other endpoints arrive in a different order.
+        seed = None if self._seed is None else f"{self._seed}:{self._sequence}"
+        self._streams[rule.id] = random.Random(seed)
+        self._sequence += 1
         self._rules.append(rule)
         return rule
 
     def remove(self, rule_id: str) -> bool:
+        self._streams.pop(rule_id, None)
         before = len(self._rules)
         self._rules = [rule for rule in self._rules if rule.id != rule_id]
         return len(self._rules) != before
 
     def clear(self) -> None:
         self._rules.clear()
+        self._streams.clear()
 
     def rules(self) -> list[FaultRule]:
         return list(self._rules)
@@ -132,7 +141,7 @@ class RuleEngine:
             rule.seen += 1
             if rule.seen <= rule.skip:
                 continue
-            if rule.probability < 1.0 and self._rng.random() >= rule.probability:
+            if rule.probability < 1.0 and self._streams[rule.id].random() >= rule.probability:
                 continue
             rule.fired += 1
             return rule

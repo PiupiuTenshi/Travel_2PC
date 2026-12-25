@@ -1,13 +1,4 @@
 {
-  "_comment": [
-    "Template for running the scenarios against the REAL services of Student 1 (C# Coordinator)",
-    "and Student 2 (Python RMs). Copy to config/real.json and adjust the paths in 'defaults'.",
-    "sv2_dir must be a SEPARATE checkout of Student 2's branch (git worktree add ../_sv2 origin/student2):",
-    "reset_db=true deletes and re-seeds <sv2_dir>/data/*.db before every scenario.",
-    "Student 1's Coordinator reaches the RMs through the chaos proxy because its participant URLs are",
-    "overridden with the Participants__Airline / Participants__Hotel environment variables below.",
-    "Remove a service's 'command' to start it yourself; it can then not be crashed by the harness."
-  ],
   "mode": "real",
   "api_profiles": {
     "coordinator": "sv1-v1",
@@ -18,19 +9,43 @@
       "url": "http://127.0.0.1:8001",
       "health_path": "/health",
       "cwd": "{sv2_dir}",
-      "db_path": "{sv2_dir}/data/airline.db",
-      "reset_db": true,
-      "command": ["{sv2_python}", "-m", "uvicorn", "airline.main:app",
-                  "--host", "127.0.0.1", "--port", "8001", "--log-level", "warning"]
+      "db_path": "{run_dir}/airline.db",
+      "command": [
+        "{sv2_python}",
+        "-m",
+        "uvicorn",
+        "airline.main:app",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "8001",
+        "--log-level",
+        "warning"
+      ],
+      "env": {
+        "TRAVEL_RM_DB": "{run_dir}/airline.db"
+      }
     },
     "hotel": {
       "url": "http://127.0.0.1:8002",
       "health_path": "/health",
       "cwd": "{sv2_dir}",
-      "db_path": "{sv2_dir}/data/hotel.db",
-      "reset_db": true,
-      "command": ["{sv2_python}", "-m", "uvicorn", "hotel.main:app",
-                  "--host", "127.0.0.1", "--port", "8002", "--log-level", "warning"]
+      "db_path": "{run_dir}/hotel.db",
+      "command": [
+        "{sv2_python}",
+        "-m",
+        "uvicorn",
+        "hotel.main:app",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "8002",
+        "--log-level",
+        "warning"
+      ],
+      "env": {
+        "TRAVEL_RM_DB": "{run_dir}/hotel.db"
+      }
     },
     "coordinator": {
       "url": "http://127.0.0.1:5000",
@@ -40,13 +55,27 @@
       "env": {
         "ASPNETCORE_ENVIRONMENT": "Development",
         "Participants__Airline": "http://127.0.0.1:18101/",
-        "Participants__Hotel": "http://127.0.0.1:18102/"
+        "Participants__Hotel": "http://127.0.0.1:18102/",
+        "Coordinator__DataDirectory": "{run_dir}/coordinator",
+        "Logging__EventLog__LogLevel__Default": "None"
       },
-      "command": ["dotnet", "run", "--project", "Travel.Coordinator/Travel.Coordinator.csproj",
-                  "--", "--urls", "http://127.0.0.1:5000"]
+      "command": [
+        "dotnet",
+        "run",
+        "--project",
+        "Travel.Coordinator/Travel.Coordinator.csproj",
+        "--no-launch-profile",
+        "--",
+        "--urls",
+        "http://127.0.0.1:5000"
+      ]
     }
   },
-  "start_order": ["airline", "hotel", "coordinator"],
+  "start_order": [
+    "airline",
+    "hotel",
+    "coordinator"
+  ],
   "proxy": {
     "control_port": 18199,
     "listeners": {
@@ -70,8 +99,13 @@
     }
   },
   "defaults": {
-    "sv1_dir": "{project_root}/..",
     "sv2_dir": "{project_root}/../../_sv2",
-    "sv2_python": "{python}"
-  }
+    "sv2_python": "{project_root}/../../_sv2/.venv/Scripts/python.exe",
+    "sv1_dir": "{project_root}/.."
+  },
+  "rm_schema": "{sv2_dir}/common/schema.sql",
+  "_comment": [
+    "For separate checkouts with TRAVEL_RM_DB and Coordinator__DataDirectory support only.",
+    "For the merged tree use config/merged-chaos.json instead."
+  ]
 }

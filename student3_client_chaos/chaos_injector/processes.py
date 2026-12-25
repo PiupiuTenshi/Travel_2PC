@@ -33,7 +33,7 @@ class ServiceSpec:
     env: dict[str, str] = field(default_factory=dict)
     db_path: str | None = None
     start_timeout_s: float = 30.0
-    reset_db: bool = False      # wipe + seed db_path before the first start (RMs only)
+    reset_db: bool = False      # legacy config flag, rejected before startup
 
 
 class ProcessController:

@@ -30,9 +30,11 @@ Các response PREPARE đặc biệt, mỗi dòng là một ví dụ độc lập
 {"service":"hotel","transaction_id":"Z","status":"COMMITTED","vote":"YES","already_committed":true}
 ```
 
-Một NO mới chỉ được trả sau khi lưu ABORTED thành công. Sau COMMITTED, YES xác nhận kết quả cũ, không mở lại transaction hay cho phép tái sử dụng ID. Cần nhóm xác nhận cách nhận biết PREPARE muộn này.
+Một NO mới chỉ được trả sau khi lưu ABORTED thành công. Sau COMMITTED, YES xác nhận kết quả cũ, không mở lại transaction hay cho phép tái sử dụng ID. Trace hiển thị `VOTE_COMMIT (already COMMITTED)` khi nhận lại YES kèm COMMITTED.
 
 ## 2. Giao tiếp với ParticipantHttpClient của Student 1
+
+Trong cấu hình `merged-chaos.json`, Coordinator gửi qua cổng 18101 và 18102. Proxy chuyển nguyên yêu cầu tới 8001 và 8002. Bộ kiểm thử dùng `/api/2pc/*` để gây lỗi giữa Coordinator thật và RM. Mock dùng `/transactions/*`. BEGIN và RESERVE từ Client vẫn đi theo mục 1. Trace đọc trường `vote` trong HTTP 200, tách NO khỏi timeout và lỗi HTTP 5xx.
 
 Ba endpoint riêng ánh xạ vào cùng `TransactionManager`. Payload trùng tên trường camelCase mà .NET gửi. Chỉ nhận đúng một trường `transactionId` theo dạng GUID 8-4-4-4-12 chữ thường có dấu gạch nối. Khóa SQLite phân biệt hoa thường. Client phải chuyển nguyên chuỗi từ BEGIN cho hai RM. Không trộn hai kiểu JSON.
 

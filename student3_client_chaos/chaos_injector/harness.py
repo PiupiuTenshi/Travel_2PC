@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -70,6 +72,13 @@ class Harness:
         path = self.specs[service].db_path
         return Path(path) if path else None
 
+    def phase_path(self, action: str) -> str:
+        """Only the coordinator-to-RM wire contract differs between profiles."""
+        if action not in ("prepare", "commit", "abort"):
+            raise ValueError(f"Invalid 2PC action: {action}")
+        prefix = {"mock": "/transactions", "real": "/api/2pc"}[self.config["mode"]]
+        return f"{prefix}/{action}"
+
     def busy_ports(self) -> list[str]:
         """Ports this harness must bind but that another process already holds.
 
@@ -104,27 +113,42 @@ class Harness:
             raise
 
     def _prepare_inventory(self) -> None:
-        """Give every RM the inventory this run needs.
-
-        Mock RMs read seed_<name>.json at start-up. For real RMs with
-        reset_db=true the database file is recreated here with Student 2's
-        schema (mirrored by mock_services) and the seeds.
-        """
-        from mock_services.db import init_db
-        from mock_services.resource_manager import SCHEMA, seed
+        """Seed new scenario files only. Restarts reuse the same files."""
         from mock_services.seeds import DEFAULT_SEEDS
+
+        if any(spec.reset_db for spec in self.specs.values()):
+            raise ValueError("reset_db is unsafe. Use config/merged-chaos.json with fresh run files.")
+        schema = self.config.get("rm_schema")
+        if self.config.get("mode") == "real" and not schema:
+            raise ValueError("Real runs require rm_schema for isolated databases")
+        if schema:
+            schema = _resolve(expand(schema, self.variables)).read_text(encoding="utf-8")
+            if not schema.strip():
+                raise ValueError("Empty RM schema")
+            for name in ("airline", "hotel"):
+                db = self.db_path(name)
+                if db != self.run_dir.resolve() / f"{name}.db":
+                    raise ValueError(f"{name} database must be inside this run")
+                if _resolve(self.specs[name].env.get("TRAVEL_RM_DB")) != db:
+                    raise ValueError(f"{name} and checker must use the same database")
+            coord_dir = _resolve(self.specs["coordinator"].env.get("Coordinator__DataDirectory"))
+            if coord_dir != self.run_dir.resolve() / "coordinator":
+                raise ValueError("Coordinator needs a private data directory")
+            coord_dir.mkdir(exist_ok=False)
+
         for name in ("airline", "hotel"):
             rows = self.seeds.get(name, DEFAULT_SEEDS[name])
-            (self.run_dir / f"seed_{name}.json").write_text(json.dumps(rows), encoding="utf-8")
-            spec = self.specs.get(name)
-            if spec is None or not spec.reset_db or not spec.db_path:
+            if not schema:
+                (self.run_dir / f"seed_{name}.json").write_text(json.dumps(rows), encoding="utf-8")
                 continue
-            db = Path(spec.db_path)
-            for suffix in ("", "-wal", "-shm"):
-                Path(f"{db}{suffix}").unlink(missing_ok=True)
-            db.parent.mkdir(parents=True, exist_ok=True)
-            init_db(db, SCHEMA)
-            seed(db, rows)
+            db = self.db_path(name)
+            db.touch(exist_ok=False)
+            with closing(sqlite3.connect(db)) as conn, conn:
+                conn.executescript(schema)
+                conn.executemany(
+                    "INSERT INTO resources(resource_id, resource_name, total_capacity) VALUES (?, ?, ?)",
+                    rows,
+                )
 
     async def stop(self) -> None:
         for task in list(self._restart_tasks):

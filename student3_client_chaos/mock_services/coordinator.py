@@ -210,8 +210,10 @@ class Coordinator:
         except httpx.HTTPError as exc:
             log.warning("%s PREPARE %s: no response (%s)", tx_id[:8], name, type(exc).__name__)
             return "NO_RESPONSE"
-        if response.status_code == 200 and response.json().get("vote") == "YES":
-            return "YES"
+        if response.status_code == 200:
+            vote = response.json().get("vote")
+            if vote in ("YES", "NO"):
+                return vote
         if response.status_code == 409:
             return "NO"
         return "NO_RESPONSE"

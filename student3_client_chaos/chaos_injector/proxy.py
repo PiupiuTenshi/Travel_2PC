@@ -177,7 +177,7 @@ class ChaosProxy:
         if await request.is_disconnected():
             # the caller timed out while the message was on its way; it still arrived, late
             done(upstream_reply.status_code, upstream_reply.content,
-                 f"{_summary(path, upstream_reply)} (arrived LATE, caller had given up)")
+                 f"NO_RESPONSE (late reply: {_summary(path, upstream_reply)})")
         else:
             done(upstream_reply.status_code, upstream_reply.content)
         headers = {}

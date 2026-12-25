@@ -4,6 +4,8 @@ Hai dịch vụ FastAPI giữ chỗ, bỏ phiếu và áp dụng quyết định
 
 **Chạy demo an toàn** bằng `tests/demo.py` hoặc `pytest`. Cả hai tạo DB tạm và dùng cổng localhost do hệ điều hành cấp. Không chạy `init_db.py`, `seed_data.py` hoặc cấu hình chaos có `reset_db=true` trên checkout chứa dữ liệu cần giữ.
 
+Khi kiểm thử cả nhóm, chạy `./scripts/Test-Integrated.ps1` ở [thư mục gốc](../README.md). Harness đặt biến `TRAVEL_RM_DB` riêng cho mỗi tiến trình rồi khởi động lại với chính đường dẫn đó khi thử recovery. Nếu không đặt biến, hai entrypoint vẫn dùng `data/airline.db` và `data/hotel.db`. Biến này chỉ áp dụng cho entrypoint dịch vụ. Các script init và seed thủ công có đường dẫn riêng.
+
 ## Môi trường Windows PowerShell
 
 Chạy từ thư mục chứa README. Dùng Python 3.12. Có thể dùng venv của Student 2 đã tạo theo hướng dẫn ở [README gốc](../README.md) hoặc tạo venv riêng theo ví dụ dưới đây.

@@ -30,5 +30,5 @@ def test_real_example_config_points_sv1_at_the_proxy(tmp_path):
     assert coordinator.env["Participants__Airline"] == "http://127.0.0.1:18101/"
     assert coordinator.cwd == (PROJECT_ROOT / "..").resolve()
     airline = harness.specs["airline"]
-    assert airline.reset_db
+    assert not airline.reset_db and Path(airline.db_path).is_relative_to(tmp_path)
     assert Path(airline.db_path).name == "airline.db" and Path(airline.db_path).is_absolute()
