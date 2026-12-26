@@ -1,0 +1,347 @@
+{
+  "info": {
+    "name": "Travel 2PC | 11 kịch bản tích hợp",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "demoUrl",
+      "value": "http://127.0.0.1:18299"
+    }
+  ],
+  "item": [
+    {
+      "name": "00 · Kiểm tra trình demo",
+      "request": {
+        "method": "GET",
+        "url": "{{demoUrl}}/health"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test(\"Đủ 11 kịch bản\", () => pm.expect(pm.response.json().cases).to.have.lengthOf(11));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "01 · Demo 2PC",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const d = pm.response.json();",
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "pm.test(\"Đúng kịch bản và cấu hình tích hợp\", () => {",
+              "    pm.expect(d.id).to.equal(pm.info.requestName.split(\" \")[0]);",
+              "    pm.expect(d.config).to.equal(\"config/merged-chaos.json\");",
+              "});",
+              "pm.test(\"Đã ổn định\", () => pm.expect(d.settled).to.equal(true));",
+              "pm.test(\"Đạt tiêu chí của kịch bản\", () => pm.expect(d.passed, d.error || \"Xem expectations và invariants\").to.equal(true));",
+              "if (d.bookings && pm.visualizer && pm.visualizer.set) {",
+              "    const checks = d.invariants.map(c => ({",
+              "        name:c.name, label:c.ok ? \"Đạt\" : d.expect_violations.includes(c.name) ? \"Vi phạm dự kiến\" : \"Lỗi\"",
+              "    }));",
+              "    const totals = [\"COMMITTED\",\"ABORTED\",\"UNKNOWN\"].map(label => ({",
+              "        label:\"Client · \"+label, count:new Set(d.bookings.filter(b => b.outcome === label).map(b => b.transaction_id || b.idempotency_key)).size",
+              "    }));",
+              "    totals.unshift({label:\"Giao dịch trong log\",count:Object.keys(d.coordinator_logs).length});",
+              "    pm.visualizer.set(\"<style>body{background:#f4f7fb;color:#19324a;font:14px system-ui;margin:20px}header{background:#112a44;color:white;padding:22px;border-radius:14px}h2{margin:12px 0}b{float:right;background:{{color}};padding:5px 14px;border-radius:8px}section{display:flex;gap:10px;margin:16px 0}article,details,table{background:white;border-radius:10px;padding:14px}article{flex:1}strong{display:block;font-size:24px}table{width:100%;text-align:left}td,th{padding:7px;border-bottom:1px solid #edf1f5}details{margin-top:10px}summary{cursor:pointer;font-weight:600}pre,code{white-space:pre-wrap;overflow-wrap:anywhere}</style>\\n<header><b>{{status}}</b>TRAVEL &nbsp; / &nbsp; 2PC &nbsp; · &nbsp; {{duration_s}} s<h2>{{id}} · {{name}}</h2>{{goal}}</header>\\n<pre>{{error}}</pre><section>{{#each totals}}<article>{{label}}<strong>{{count}}</strong></article>{{/each}}</section>\\n<details open><summary>Quyết định từ nhật ký Coordinator</summary>{{#each decisions}}<p><code>{{tx}}</code> · {{decision}} · {{acks}} ACK</p>{{/each}}</details><table><tr><th>Giao dịch</th><th>Kết quả client</th><th>Coordinator</th><th>Thử lại</th><th>Cache</th></tr>{{#each bookings}}<tr><td><code>{{transaction_id}}</code></td><td>{{outcome}}</td><td>{{coordinator_state}}</td><td>{{retries}}</td><td>{{#if from_cache}}Có{{else}}Không{{/if}}</td></tr>{{/each}}</table>\\n<details open><summary>Kiểm tra tính nhất quán</summary>{{#each checks}}<p>{{label}} · {{name}}</p>{{/each}}</details>\\n<details><summary>Điều kiện của kịch bản</summary>{{#each expectations}}<p>{{#if ok}}Đạt{{else}}Lỗi{{/if}} · {{name}} {{details}}</p>{{/each}}</details>\\n<details><summary>Trình tự thông điệp</summary><pre>{{trace}}</pre></details><details><summary>Nhật ký Coordinator</summary><pre>{{logs}}</pre></details><p>Báo cáo</p><code>{{report}}</code>\", Object.assign({},d,{",
+              "        name:pm.info.requestName.split(\" · \")[1], goal:pm.variables.get(\"goal\"),",
+              "        status:d.passed?\"PASS\":\"FAIL\", color:d.passed?\"#087862\":\"#bd3541\", checks, totals,",
+              "        decisions:Object.keys(d.coordinator_logs).map(tx => {",
+              "            const lines=d.coordinator_logs[tx];",
+              "            return {tx, decision:lines.find(x=>x.startsWith(\"DECISION_\")) || \"Chưa có quyết định\", acks:new Set(lines.filter(x=>x.startsWith(\"ACK_\"))).size};",
+              "        }),",
+              "        logs:JSON.stringify(d.coordinator_logs,null,2)",
+              "    }));",
+              "}"
+            ]
+          }
+        }
+      ],
+      "item": [
+        {
+          "name": "S1 · Đặt vé và phòng thành công",
+          "request": {
+            "method": "POST",
+            "url": "{{demoUrl}}/run/S1",
+            "header": [
+              {
+                "key": "X-Travel-Demo",
+                "value": "postman"
+              }
+            ],
+            "description": "Cả hai bên bỏ phiếu YES. Kiểm tra COMMITTED và hai ACK."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set(\"goal\", \"Cả hai bên bỏ phiếu YES. Kiểm tra COMMITTED và hai ACK.\");"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "S2 · Hết phòng, trả lại ghế",
+          "request": {
+            "method": "POST",
+            "url": "{{demoUrl}}/run/S2",
+            "header": [
+              {
+                "key": "X-Travel-Demo",
+                "value": "postman"
+              }
+            ],
+            "description": "Lượt đầu lấy phòng cuối. Lượt sau thất bại lúc giữ phòng, ghế được giải phóng."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set(\"goal\", \"Lượt đầu lấy phòng cuối. Lượt sau thất bại lúc giữ phòng, ghế được giải phóng.\");"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "S3 · Mất phản hồi END, có khóa chống trùng",
+          "request": {
+            "method": "POST",
+            "url": "{{demoUrl}}/run/S3",
+            "header": [
+              {
+                "key": "X-Travel-Demo",
+                "value": "postman"
+              }
+            ],
+            "description": "Client thử lại với cùng khóa. Chỉ một giao dịch được commit."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set(\"goal\", \"Client thử lại với cùng khóa. Chỉ một giao dịch được commit.\");"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "S3b · Đối chứng khi bỏ khóa chống trùng",
+          "request": {
+            "method": "POST",
+            "url": "{{demoUrl}}/run/S3b",
+            "header": [
+              {
+                "key": "X-Travel-Demo",
+                "value": "postman"
+              }
+            ],
+            "description": "Hai giao dịch cùng commit. PASS khi phát hiện vi phạm no_duplicate_booking."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set(\"goal\", \"Hai giao dịch cùng commit. PASS khi phát hiện vi phạm no_duplicate_booking.\");"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "S4 · Hotel phản hồi PREPARE quá chậm",
+          "request": {
+            "method": "POST",
+            "url": "{{demoUrl}}/run/S4",
+            "header": [
+              {
+                "key": "X-Travel-Demo",
+                "value": "postman"
+              }
+            ],
+            "description": "Quá thời hạn chờ phiếu, Coordinator quyết định ABORT."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set(\"goal\", \"Quá thời hạn chờ phiếu, Coordinator quyết định ABORT.\");"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "S5 · Mất ACK sau COMMIT",
+          "request": {
+            "method": "POST",
+            "url": "{{demoUrl}}/run/S5",
+            "header": [
+              {
+                "key": "X-Travel-Demo",
+                "value": "postman"
+              }
+            ],
+            "description": "Tìm COMMIT_DECIDED và RETRY_SCHEDULED trong log. Gửi lại quyết định đến khi đủ ACK."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set(\"goal\", \"Tìm COMMIT_DECIDED và RETRY_SCHEDULED trong log. Gửi lại quyết định đến khi đủ ACK.\");"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "S6 · Hotel dừng sau khi bỏ phiếu YES",
+          "request": {
+            "method": "POST",
+            "url": "{{demoUrl}}/run/S6",
+            "header": [
+              {
+                "key": "X-Travel-Demo",
+                "value": "postman"
+              }
+            ],
+            "description": "Hotel khởi động lại và nhận COMMIT. Kiểm tra không đặt trùng."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set(\"goal\", \"Hotel khởi động lại và nhận COMMIT. Kiểm tra không đặt trùng.\");"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "S7 · Coordinator dừng sau khi ghi COMMIT",
+          "request": {
+            "method": "POST",
+            "url": "{{demoUrl}}/run/S7",
+            "header": [
+              {
+                "key": "X-Travel-Demo",
+                "value": "postman"
+              }
+            ],
+            "description": "Sau khi khởi động lại, Coordinator đọc log và gửi tiếp quyết định cũ."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set(\"goal\", \"Sau khi khởi động lại, Coordinator đọc log và gửi tiếp quyết định cũ.\");"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "S8 · 20 khách tranh 5 ghế",
+          "request": {
+            "method": "POST",
+            "url": "{{demoUrl}}/run/S8",
+            "header": [
+              {
+                "key": "X-Travel-Demo",
+                "value": "postman"
+              }
+            ],
+            "description": "Đúng 5 giao dịch thành công và 15 giao dịch bị hủy."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set(\"goal\", \"Đúng 5 giao dịch thành công và 15 giao dịch bị hủy.\");"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "S9 · Client dừng trước END",
+          "request": {
+            "method": "POST",
+            "url": "{{demoUrl}}/run/S9",
+            "header": [
+              {
+                "key": "X-Travel-Demo",
+                "value": "postman"
+              }
+            ],
+            "description": "Client mới dùng nhật ký để tiếp tục đúng giao dịch. Lần tiếp theo đọc từ bộ nhớ đệm."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set(\"goal\", \"Client mới dùng nhật ký để tiếp tục đúng giao dịch. Lần tiếp theo đọc từ bộ nhớ đệm.\");"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "S10 · 30 lượt đặt với 5 loại lỗi",
+          "request": {
+            "method": "POST",
+            "url": "{{demoUrl}}/run/S10",
+            "header": [
+              {
+                "key": "X-Travel-Demo",
+                "value": "postman"
+              }
+            ],
+            "description": "Không còn kết quả UNKNOWN, không giữ chỗ treo, không đặt trùng hoặc bán vượt."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set(\"goal\", \"Không còn kết quả UNKNOWN, không giữ chỗ treo, không đặt trùng hoặc bán vượt.\");"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
